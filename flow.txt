@@ -1,0 +1,46 @@
+Berdasarkan dokumen "SKPL Kelompok 7 Facial Absenta.pdf", berikut adalah menu yang harus dimasukkan ke dalam aplikasi absensi *face recognition* berbasis CLI beserta alur kerjanya:
+
+* **Menu Autentikasi Administrator**: Menu ini wajib ada untuk membatasi akses ke fitur sensitif menggunakan validasi kata sandi.
+
+
+* **Flow**: Administrator menginputkan data *login* di terminal. Sistem akan memeriksa peran (role) administrator. Jika valid, sistem akan memberikan akses ke menu-menu manajemen.
+
+
+
+
+* **Menu Pendaftaran Pengguna Baru (Registrasi)**: Menu ini digunakan untuk merekam profil dan biometrik pengguna baru.
+
+
+* **Flow**: Administrator memasukkan data pengguna seperti NIM/NIP, Nama Lengkap, dan Jabatan. Sistem akan mengaktifkan kamera untuk memotret wajah pengguna. Wajah kemudian diekstrak menjadi vektor biometrik dan disimpan ke dalam *database*.
+
+
+
+
+* **Menu Manajemen Data Pengguna (Tampil, Ubah, Hapus)**: Menu untuk mengelola *database* profil dan biometrik yang telah terdaftar.
+
+
+* **Flow**: Administrator memilih perintah untuk menampilkan, mengubah, atau menghapus data, lalu memasukkan ID Pengguna. Sistem akan mencari data di *database*. Setelah data ditemukan, sistem akan menampilkan data, menyimpan perubahan baru, atau menghapus data pengguna beserta rekaman biometriknya sesuai perintah yang dipilih.
+
+
+
+
+* **Menu Rekap Absensi dan Pelaporan**: Menu ini berfungsi untuk memantau dan mengunduh riwayat kehadiran.
+
+
+* **Flow**: Administrator memasukkan parameter *filter* (seperti rentang tanggal atau ID/NIM). Sistem mengambil data absensi yang sesuai dan menampilkannya di terminal. Jika Administrator memilih untuk mengekspor, mereka harus memasukkan format berkas yang diinginkan (CSV, Excel, atau JSON), lalu sistem akan men-*generate* berkas laporan tersebut.
+
+
+
+
+* **Menu Pengaturan Konfigurasi Sistem**: Menu untuk menyesuaikan parameter aplikasi secara teknis.
+
+
+* **Flow**: Administrator menerapkan atau mengubah variabel sistem dari berkas eksternal (seperti .env atau config.py), yang mencakup indeks kamera, batas jeda presensi (*anti-duplication delay*), dan nilai sensitivitas *threshold*.
+
+
+
+
+* **Menu Presensi *Real-Time***: Menu utama yang digunakan oleh mahasiswa, dosen, atau staf untuk mencatat kehadiran harian.
+
+
+* **Flow**: Pengguna menjalankan perintah absen dan menghadapkan wajah ke kamera. Kamera melakukan pemindaian (*scanning*) dan jika wajah terdeteksi, sistem akan mencari kecocokannya dengan data di *database*. Jika wajah terdaftar dan lolos batas jeda absen ganda, kehadiran akan dicatat secara otomatis ke dalam sistem. Jika wajah tidak dikenali, sistem akan menandainya sebagai *Unknown* dan mencatatnya ke log tersendiri.
