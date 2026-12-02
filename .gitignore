@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Facial Absenta runtime files
+*.db
+*.sqlite
+*.sqlite3
+logs/
+exports/
+

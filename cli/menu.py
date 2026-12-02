@@ -1,20 +1,26 @@
 """
-Menu utama & sub-menu CLI (semua input/print ada di sini).
-Layer ini hanya menangani tampilan dan input, lalu memanggil services.
+Menu utama & sub-menu CLI (semua interaksi terminal ada di sini).
+Layer ini hanya menangani tampilan dan input, lalu memanggil layer services.
 """
 
-from cli.utils import header, garis, tekan_enter
-from config.settings import config
-from services.auth_service import validasi_login
+from cli.utils import gagal, garis, header, info, peringatan, sukses, tekan_enter
+from config.settings import config, simpan_config
 from services.attendance_service import proses_kehadiran
+from services.auth_service import validasi_login
+from services.report_service import (
+    ekspor_csv,
+    ekspor_excel,
+    ekspor_json,
+    filter_absensi,
+    validasi_tanggal,
+)
 from services.user_service import (
     daftar_pengguna_baru,
-    lihat_semua_pengguna,
-    lihat_pengguna,
     edit_data_pengguna,
     hapus_data_pengguna,
+    lihat_pengguna,
+    lihat_semua_pengguna,
 )
-from services.report_service import filter_absensi, ekspor_csv, ekspor_json
 
 
 # ============================================================
@@ -22,45 +28,63 @@ from services.report_service import filter_absensi, ekspor_csv, ekspor_json
 # ============================================================
 
 def menu_login_admin():
-    """Menampilkan form login dan memvalidasi kredensial."""
+    """Menampilkan form login dan memvalidasi kredensial administrator."""
     header("LOGIN ADMINISTRATOR")
     username = input("  Username : ")
     password = input("  Password : ")
 
     if validasi_login(username, password):
-        print("\n  [✓] Login berhasil! Selamat datang, Admin.")
+        sukses("\n  [✓] Login berhasil! Selamat datang, Admin.")
         return True
-    else:
-        print("\n  [✗] Username atau password salah!")
-        return False
+
+    gagal("\n  [✗] Username atau password salah!")
+    tekan_enter()
+    return False
 
 
 # ============================================================
 # MENU 1: CATAT KEHADIRAN
 # ============================================================
 
-def menu_catat_kehadiran():
-    """UI untuk proses pencatatan kehadiran."""
-    header("CATAT KEHADIRAN (Simulasi Face Scan)")
+def menu_catat_kehadiran(sim_mode=False):
+    """UI untuk proses pencatatan kehadiran real-time / simulasi."""
+    label_mode = "Simulasi" if sim_mode else "Kamera Real-Time"
+    header(f"CATAT KEHADIRAN ({label_mode})")
 
-    status, detail = proses_kehadiran()
+    info(
+        f"  Konfigurasi aktif: Kamera={config['camera_index']}, "
+        f"Threshold={config['threshold']}, Delay={config['anti_duplicate_delay_menit']} menit\n"
+    )
 
-    if status == "unknown":
-        print("\n  [!] Wajah tidak dikenali (Unknown).")
-        print(f"  [LOG] {detail}")
+    status, detail = proses_kehadiran(sim_mode=sim_mode)
+
+    if status == "batal":
+        peringatan(f"\n  [i] {detail}")
+
+    elif status == "error_kamera":
+        gagal(f"\n  [✗] {detail}")
+        peringatan("  [i] Tips: Periksa koneksi kamera atau jalankan dengan flag '--sim'.")
+
+    elif status == "unknown":
+        peringatan("\n  [!] Wajah tidak dikenali (Unknown).")
+        peringatan(f"  [LOG] {detail}")
 
     elif status == "tidak_ditemukan":
-        print(f"\n  [✗] ID '{detail}' tidak ditemukan dalam data.")
+        gagal(f"\n  [✗] ID '{detail}' tidak ditemukan dalam data.")
 
     elif status == "duplikat":
-        print(f"\n  [!] {detail['nama']} sudah melakukan absensi hari ini.")
-        print(f"  (Anti-duplikasi aktif: delay {detail['delay']} menit)")
+        peringatan(
+            f"\n  [!] {detail['nama']} baru saja melakukan absensi "
+            f"(anti-duplikasi: jeda {detail['delay']} menit, coba lagi ~{detail['sisa_menit']} menit lagi)."
+        )
 
     elif status == "berhasil":
-        print(f"\n  [✓] Kehadiran berhasil dicatat!")
-        print(f"      Nama   : {detail['nama']}")
-        print(f"      NIM/NIP: {detail['nim_nip']}")
-        print(f"      Waktu  : {detail['waktu']}")
+        sukses("\n  [✓] Kehadiran berhasil dicatat!")
+        print(f"      ID      : {detail['id_pengguna']}")
+        print(f"      Nama    : {detail['nama']}")
+        print(f"      NIM/NIP : {detail['nim_nip']}")
+        print(f"      Role    : {detail['role']}")
+        print(f"      Waktu   : {detail['waktu']}")
 
     tekan_enter()
 
@@ -69,7 +93,7 @@ def menu_catat_kehadiran():
 # MENU 2: KELOLA DATA PENGGUNA
 # ============================================================
 
-def menu_kelola_pengguna():
+def menu_kelola_pengguna(sim_mode=False):
     """Sub-menu manajemen data pengguna."""
     while True:
         header("KELOLA DATA PENGGUNA")
@@ -82,7 +106,7 @@ def menu_kelola_pengguna():
         pilihan = input("\n  Masukkan pilihan: ").strip()
 
         if pilihan == "1":
-            _ui_daftar_pengguna()
+            _ui_daftar_pengguna(sim_mode=sim_mode)
         elif pilihan == "2":
             _ui_tampilkan_pengguna()
         elif pilihan == "3":
@@ -92,50 +116,55 @@ def menu_kelola_pengguna():
         elif pilihan == "0":
             break
         else:
-            print("  [!] Pilihan tidak valid.")
+            peringatan("  [!] Pilihan tidak valid.")
             tekan_enter()
 
 
-def _ui_daftar_pengguna():
-    """UI untuk registrasi pengguna baru."""
+def _ui_daftar_pengguna(sim_mode=False):
+    """UI untuk registrasi pengguna baru + perekaman biometrik wajah."""
     header("PENDAFTARAN PENGGUNA BARU")
 
-    nim_nip = input("  NIM/NIP       : ").strip()
-    nama    = input("  Nama Lengkap  : ").strip()
-    jabatan = input("  Jabatan       : ").strip()
+    nim_nip = input("  NIM/NIP                     : ").strip()
+    nama = input("  Nama Lengkap                : ").strip()
+    role = input("  Role (Mahasiswa/Dosen/Staf) : ").strip()
 
-    berhasil, hasil = daftar_pengguna_baru(nim_nip, nama, jabatan)
+    if not sim_mode and nim_nip and nama and role:
+        info("\n  Membuka kamera untuk merekam wajah...")
+
+    berhasil, hasil = daftar_pengguna_baru(nim_nip, nama, role, sim_mode=sim_mode)
 
     if not berhasil:
-        print(f"\n  [✗] {hasil}")
+        gagal(f"\n  [✗] {hasil}")
     else:
         pengguna = lihat_pengguna(hasil)
-        print(f"\n  [✓] Pengguna berhasil didaftarkan!")
+        sukses("\n  [✓] Pengguna berhasil didaftarkan!")
         print(f"      ID      : {hasil}")
         print(f"      Nama    : {pengguna['nama']}")
         print(f"      NIM/NIP : {pengguna['nim_nip']}")
-        print(f"      Jabatan : {pengguna['jabatan']}")
-        print(f"      Wajah   : Terekam")
+        print(f"      Role    : {pengguna['role']}")
+        print("      Wajah   : Vektor biometrik tersimpan")
 
     tekan_enter()
 
 
 def _ui_tampilkan_pengguna():
-    """UI untuk menampilkan seluruh data pengguna."""
+    """UI untuk menampilkan seluruh data pengguna terdaftar."""
     header("DATA PENGGUNA TERDAFTAR")
 
     semua = lihat_semua_pengguna()
     if not semua:
-        print("  [!] Belum ada data pengguna.")
+        peringatan("  [!] Belum ada data pengguna.")
         tekan_enter()
         return
 
-    print(f"  {'ID':<10} {'Nama':<20} {'NIM/NIP':<12} {'Jabatan':<15} {'Wajah'}")
-    garis("-")
+    print(f"  {'ID':<8} {'NIM/NIP':<14} {'Nama':<20} {'Role':<12} {'Wajah'}")
+    garis("-", 64)
     for uid, data in semua.items():
         status_wajah = "✓" if data["wajah_terdaftar"] else "✗"
-        print(f"  {uid:<10} {data['nama']:<20} {data['nim_nip']:<12} "
-              f"{data['jabatan']:<15} {status_wajah}")
+        print(
+            f"  {uid:<8} {data['nim_nip']:<14} {data['nama']:<20} "
+            f"{data['role']:<12} {status_wajah}"
+        )
 
     tekan_enter()
 
@@ -148,22 +177,25 @@ def _ui_edit_pengguna():
     pengguna = lihat_pengguna(uid)
 
     if pengguna is None:
-        print(f"\n  [✗] ID '{uid}' tidak ditemukan.")
+        gagal(f"\n  [✗] ID '{uid}' tidak ditemukan.")
         tekan_enter()
         return
 
-    print(f"\n  Data saat ini:")
+    print("\n  Data saat ini:")
     print(f"    Nama    : {pengguna['nama']}")
     print(f"    NIM/NIP : {pengguna['nim_nip']}")
-    print(f"    Jabatan : {pengguna['jabatan']}")
+    print(f"    Role    : {pengguna['role']}")
 
-    print(f"\n  Masukkan data baru (kosongkan jika tidak ingin mengubah):")
-    nama_baru    = input(f"    Nama    [{pengguna['nama']}]: ").strip()
-    nim_baru     = input(f"    NIM/NIP [{pengguna['nim_nip']}]: ").strip()
-    jabatan_baru = input(f"    Jabatan [{pengguna['jabatan']}]: ").strip()
+    print("\n  Masukkan data baru (kosongkan jika tidak ingin mengubah):")
+    nama_baru = input(f"    Nama    [{pengguna['nama']}]: ").strip()
+    nim_baru = input(f"    NIM/NIP [{pengguna['nim_nip']}]: ").strip()
+    role_baru = input(f"    Role    [{pengguna['role']}]: ").strip()
 
-    edit_data_pengguna(uid, nama=nama_baru, nim_nip=nim_baru, jabatan=jabatan_baru)
-    print(f"\n  [✓] Data pengguna '{uid}' berhasil diperbarui.")
+    berhasil, pesan = edit_data_pengguna(uid, nama=nama_baru, nim_nip=nim_baru, role=role_baru)
+    if berhasil:
+        sukses(f"\n  [✓] {pesan}")
+    else:
+        gagal(f"\n  [✗] {pesan}")
     tekan_enter()
 
 
@@ -175,21 +207,22 @@ def _ui_hapus_pengguna():
     pengguna = lihat_pengguna(uid)
 
     if pengguna is None:
-        print(f"\n  [✗] ID '{uid}' tidak ditemukan.")
+        gagal(f"\n  [✗] ID '{uid}' tidak ditemukan.")
         tekan_enter()
         return
 
-    print(f"\n  Data yang akan dihapus:")
+    print("\n  Data yang akan dihapus:")
     print(f"    Nama    : {pengguna['nama']}")
     print(f"    NIM/NIP : {pengguna['nim_nip']}")
+    print(f"    Role    : {pengguna['role']}")
 
     konfirmasi = input("\n  Yakin ingin menghapus? (y/n): ").strip().lower()
 
     if konfirmasi == "y":
         hapus_data_pengguna(uid)
-        print(f"\n  [✓] Pengguna '{uid}' dan data biometriknya berhasil dihapus.")
+        sukses(f"\n  [✓] Pengguna '{uid}' dan data biometriknya berhasil dihapus.")
     else:
-        print("\n  [i] Penghapusan dibatalkan.")
+        info("\n  [i] Penghapusan dibatalkan.")
 
     tekan_enter()
 
@@ -199,51 +232,78 @@ def _ui_hapus_pengguna():
 # ============================================================
 
 def menu_rekap_absensi():
-    """UI untuk menampilkan rekap absensi dan ekspor laporan."""
+    """UI untuk filter dinamis rekap absensi dan ekspor ke CSV / Excel / JSON."""
     header("REKAP ABSENSI DAN PELAPORAN")
 
-    # Parameter filter statis (prototype)
-    filter_tanggal = "2026-11-06"
-    filter_id = None
+    print("  Masukkan filter (kosongkan dan tekan Enter untuk tampilkan semua):")
+    tanggal_mulai = input("    Tanggal Mulai (YYYY-MM-DD) : ").strip()
+    tanggal_akhir = input("    Tanggal Akhir (YYYY-MM-DD) : ").strip()
+    id_atau_nim = input("    ID Pengguna / NIM-NIP      : ").strip()
 
-    print(f"  [Filter statis]")
-    print(f"    Tanggal : {filter_tanggal}")
-    print(f"    ID      : {'Semua' if filter_id is None else filter_id}")
-    garis("-")
-
-    hasil = filter_absensi(tanggal=filter_tanggal, id_pengguna=filter_id)
-
-    if not hasil:
-        print("  [!] Tidak ada data absensi yang sesuai filter.")
+    if tanggal_mulai and not validasi_tanggal(tanggal_mulai):
+        gagal("\n  [✗] Format Tanggal Mulai tidak valid! Gunakan YYYY-MM-DD (contoh: 2026-12-02).")
         tekan_enter()
         return
 
-    # Tampilkan tabel
-    print(f"\n  {'No':<5} {'ID':<10} {'Nama':<20} {'Waktu':<22} {'Status'}")
-    garis("-")
+    if tanggal_akhir and not validasi_tanggal(tanggal_akhir):
+        gagal("\n  [✗] Format Tanggal Akhir tidak valid! Gunakan YYYY-MM-DD (contoh: 2026-12-02).")
+        tekan_enter()
+        return
+
+    if tanggal_mulai and tanggal_akhir and tanggal_mulai > tanggal_akhir:
+        gagal("\n  [✗] Tanggal Mulai tidak boleh lebih besar dari Tanggal Akhir!")
+        tekan_enter()
+        return
+
+    garis("-", 72)
+    hasil = filter_absensi(
+        tanggal_mulai=tanggal_mulai,
+        tanggal_akhir=tanggal_akhir,
+        id_atau_nim=id_atau_nim,
+    )
+
+    if not hasil:
+        peringatan("  [!] Tidak ada data absensi yang sesuai filter.")
+        tekan_enter()
+        return
+
+    print(
+        f"\n  {'No':<4} {'ID':<8} {'NIM/NIP':<12} {'Nama':<18} "
+        f"{'Waktu':<20} {'Status'}"
+    )
+    garis("-", 72)
     for i, r in enumerate(hasil, 1):
-        print(f"  {i:<5} {r['id_pengguna']:<10} {r['nama']:<20} "
-              f"{r['waktu']:<22} {r['status']}")
+        print(
+            f"  {i:<4} {r['id_pengguna']:<8} {r['nim_nip']:<12} {r['nama']:<18} "
+            f"{r['timestamp_hadir']:<20} {r['status']}"
+        )
 
-    print(f"\n  Total: {len(hasil)} catatan kehadiran")
+    info(f"\n  Total: {len(hasil)} catatan kehadiran")
 
-    # Opsi ekspor
-    garis("-")
+    garis("-", 72)
     print("\n  Ekspor laporan?")
-    print("  1. Ekspor ke CSV")
-    print("  2. Ekspor ke JSON")
+    print("  1. Ekspor ke CSV (.csv)")
+    print("  2. Ekspor ke Excel (.xlsx)")
+    print("  3. Ekspor ke JSON (.json)")
     print("  0. Tidak, kembali")
 
     pilihan_ekspor = input("\n  Pilihan: ").strip()
+    label = tanggal_mulai or "semua"
 
-    if pilihan_ekspor == "1":
-        nama_file = ekspor_csv(hasil, filter_tanggal)
-        print(f"\n  [✓] Laporan berhasil diekspor ke '{nama_file}' (simulasi)")
-    elif pilihan_ekspor == "2":
-        nama_file = ekspor_json(hasil, filter_tanggal)
-        print(f"\n  [✓] Laporan berhasil diekspor ke '{nama_file}' (simulasi)")
-    else:
-        print("\n  [i] Ekspor dibatalkan.")
+    try:
+        if pilihan_ekspor == "1":
+            path_file = ekspor_csv(hasil, label=label)
+            sukses(f"\n  [✓] Laporan berhasil diekspor ke '{path_file}'")
+        elif pilihan_ekspor == "2":
+            path_file = ekspor_excel(hasil, label=label)
+            sukses(f"\n  [✓] Laporan berhasil diekspor ke '{path_file}'")
+        elif pilihan_ekspor == "3":
+            path_file = ekspor_json(hasil, label=label)
+            sukses(f"\n  [✓] Laporan berhasil diekspor ke '{path_file}'")
+        else:
+            info("\n  [i] Ekspor dibatalkan.")
+    except OSError as e:
+        gagal(f"\n  [✗] Gagal menulis file laporan: {e}")
 
     tekan_enter()
 
@@ -253,49 +313,58 @@ def menu_rekap_absensi():
 # ============================================================
 
 def menu_konfigurasi_sistem():
-    """UI untuk mengubah parameter konfigurasi sistem."""
+    """UI untuk mengubah dan menyimpan parameter konfigurasi sistem ke .env."""
     while True:
         header("KONFIGURASI SISTEM")
 
-        print(f"  Konfigurasi saat ini:")
+        print("  Konfigurasi saat ini (tersimpan di .env):")
         print(f"    1. Indeks Kamera           : {config['camera_index']}")
         print(f"    2. Threshold Sensitivitas  : {config['threshold']}")
         print(f"    3. Anti-Duplikasi (menit)  : {config['anti_duplicate_delay_menit']}")
-        print(f"    0. Kembali ke Menu Utama")
+        print("    0. Kembali ke Menu Utama")
 
         pilihan = input("\n  Pilih parameter yang ingin diubah: ").strip()
 
         if pilihan == "1":
             try:
-                nilai = int(input("    Indeks kamera baru: "))
-                config["camera_index"] = nilai
-                print(f"    [✓] Indeks kamera diubah menjadi {nilai}")
+                nilai = int(input("    Indeks kamera baru (>= 0): "))
+                if nilai < 0:
+                    gagal("    [✗] Indeks kamera tidak boleh negatif!")
+                else:
+                    config["camera_index"] = nilai
+                    simpan_config()
+                    sukses(f"    [✓] Indeks kamera diubah menjadi {nilai} & disimpan ke .env")
             except ValueError:
-                print("    [✗] Input harus berupa angka!")
+                gagal("    [✗] Input harus berupa angka!")
 
         elif pilihan == "2":
             try:
                 nilai = float(input("    Threshold baru (0.0 - 1.0): "))
                 if 0.0 <= nilai <= 1.0:
                     config["threshold"] = nilai
-                    print(f"    [✓] Threshold diubah menjadi {nilai}")
+                    simpan_config()
+                    sukses(f"    [✓] Threshold diubah menjadi {nilai} & disimpan ke .env")
                 else:
-                    print("    [✗] Nilai harus antara 0.0 dan 1.0!")
+                    gagal("    [✗] Nilai harus antara 0.0 dan 1.0!")
             except ValueError:
-                print("    [✗] Input harus berupa angka desimal!")
+                gagal("    [✗] Input harus berupa angka desimal!")
 
         elif pilihan == "3":
             try:
-                nilai = int(input("    Delay anti-duplikasi (menit): "))
-                config["anti_duplicate_delay_menit"] = nilai
-                print(f"    [✓] Delay diubah menjadi {nilai} menit")
+                nilai = int(input("    Delay anti-duplikasi (menit >= 0): "))
+                if nilai < 0:
+                    gagal("    [✗] Delay tidak boleh negatif!")
+                else:
+                    config["anti_duplicate_delay_menit"] = nilai
+                    simpan_config()
+                    sukses(f"    [✓] Delay diubah menjadi {nilai} menit & disimpan ke .env")
             except ValueError:
-                print("    [✗] Input harus berupa angka!")
+                gagal("    [✗] Input harus berupa angka!")
 
         elif pilihan == "0":
             break
         else:
-            print("    [!] Pilihan tidak valid.")
+            peringatan("    [!] Pilihan tidak valid.")
 
         tekan_enter()
 
@@ -304,35 +373,45 @@ def menu_konfigurasi_sistem():
 # MENU UTAMA
 # ============================================================
 
-def menu_utama():
+def menu_utama(sim_mode=False):
     """Loop utama aplikasi."""
     while True:
-        header("FACIAL ABSENTA - Sistem Absensi Face Recognition")
-        print("  1. Catat Kehadiran")
-        print("  2. Kelola Data Pengguna")
-        print("  3. Rekap Absensi dan Pelaporan")
-        print("  4. Konfigurasi Sistem")
-        print("  0. Keluar")
+        try:
+            header("FACIAL ABSENTA - Sistem Absensi Face Recognition")
+            mode_teks = "Simulasi (--sim)" if sim_mode else "Kamera Real-Time"
+            info(f"  Mode Aktif: {mode_teks}\n")
+            print("  1. Catat Kehadiran")
+            print("  2. Kelola Data Pengguna")
+            print("  3. Rekap Absensi dan Pelaporan")
+            print("  4. Konfigurasi Sistem")
+            print("  0. Keluar")
 
-        pilihan = input("\n  Masukkan pilihan menu: ").strip()
+            pilihan = input("\n  Masukkan pilihan menu: ").strip()
 
-        if pilihan == "1":
-            menu_catat_kehadiran()
+            if pilihan == "1":
+                menu_catat_kehadiran(sim_mode=sim_mode)
 
-        elif pilihan in ("2", "3", "4"):
-            if menu_login_admin():
-                if pilihan == "2":
-                    menu_kelola_pengguna()
-                elif pilihan == "3":
-                    menu_rekap_absensi()
-                elif pilihan == "4":
-                    menu_konfigurasi_sistem()
+            elif pilihan in ("2", "3", "4"):
+                if menu_login_admin():
+                    if pilihan == "2":
+                        menu_kelola_pengguna(sim_mode=sim_mode)
+                    elif pilihan == "3":
+                        menu_rekap_absensi()
+                    elif pilihan == "4":
+                        menu_konfigurasi_sistem()
 
-        elif pilihan == "0":
+            elif pilihan == "0":
+                header("TERIMA KASIH")
+                info("  Aplikasi Facial Absenta ditutup.")
+                garis()
+                break
+            else:
+                peringatan("\n  [!] Pilihan tidak valid. Silakan coba lagi.")
+                tekan_enter()
+
+        except (KeyboardInterrupt, EOFError):
+            print()
             header("TERIMA KASIH")
-            print("  Aplikasi Facial Absenta ditutup.")
+            info("  Aplikasi Facial Absenta dihentikan oleh pengguna.")
             garis()
             break
-        else:
-            print("\n  [!] Pilihan tidak valid. Silakan coba lagi.")
-            tekan_enter()
