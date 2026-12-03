@@ -6,11 +6,12 @@ menggunakan database, log, folder ekspor, dan file .env sementara.
 
 import csv
 import json
-import sqlite3
 import zipfile
 from datetime import datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 
 from cli import menu
@@ -36,13 +37,13 @@ from storage import db_handler
 
 @pytest.fixture(autouse=True)
 def isolated_env(tmp_path, monkeypatch):
-    """Mengisolasi DB, log unknown, folder export, dan config untuk setiap test."""
-    db_file = tmp_path / "test_facial.db"
+    """Mengisolasi folder CSV data, log unknown, folder export, dan config untuk setiap test."""
+    data_dir = tmp_path / "data"
     unknown_log = tmp_path / "logs" / "unknown_attempts.log"
     export_dir = tmp_path / "exports"
     env_file = tmp_path / ".env"
 
-    monkeypatch.setattr(settings, "DB_PATH", str(db_file))
+    monkeypatch.setattr(settings, "DATA_DIR", str(data_dir))
     monkeypatch.setattr(settings, "UNKNOWN_LOG_PATH", str(unknown_log))
     monkeypatch.setattr(settings, "EXPORT_DIR", str(export_dir))
     monkeypatch.setattr(settings, "ENV_PATH", env_file)
@@ -57,19 +58,17 @@ def isolated_env(tmp_path, monkeypatch):
 
 
 # ============================================================
-# 1. SKEMA DATABASE & ERD
+# 1. SKEMA DATABASE CSV (PANDAS) & ERD
 # ============================================================
 
 def test_erd_tables_and_seed_admin():
-    """Verifikasi tabel sesuai ERD.md dan akun admin default terbentuk."""
-    with sqlite3.connect(settings.DB_PATH) as conn:
-        tables = {
-            row[0]
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
-    assert {"pengguna", "biometrik", "absensi"}.issubset(tables)
+    """Verifikasi file CSV sesuai ERD.md dan akun admin default terbentuk."""
+    data_dir = Path(settings.DATA_DIR)
+    for nama_csv in ("pengguna.csv", "biometrik.csv", "absensi.csv"):
+        assert (data_dir / nama_csv).exists()
+
+    df_pengguna = pd.read_csv(data_dir / "pengguna.csv", dtype=str, keep_default_na=False)
+    assert set(db_handler.KOLOM_PENGGUNA).issubset(df_pengguna.columns)
 
     admin = db_handler.get_admin_by_username("admin")
     assert admin is not None
@@ -158,8 +157,10 @@ def test_attendance_flow_anti_duplicate_and_unknown(monkeypatch):
 
     # Simulasi waktu sudah melewati delay -> diizinkan absen lagi
     waktu_lama = (datetime.now() - timedelta(minutes=35)).strftime("%Y-%m-%d %H:%M:%S")
-    with sqlite3.connect(settings.DB_PATH) as conn:
-        conn.execute("UPDATE absensi SET timestamp_hadir = ?", (waktu_lama,))
+    absensi_csv = Path(settings.DATA_DIR) / "absensi.csv"
+    df_abs = pd.read_csv(absensi_csv, dtype=str, keep_default_na=False)
+    df_abs["timestamp_hadir"] = waktu_lama
+    df_abs.to_csv(absensi_csv, index=False, encoding="utf-8")
     monkeypatch.setattr("builtins.input", lambda _: "USR001")
     status3, _ = proses_kehadiran(sim_mode=True)
     assert status3 == "berhasil"

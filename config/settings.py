@@ -24,8 +24,8 @@ def _resolve_path(raw_path):
     return str(p if p.is_absolute() else BASE_DIR / p)
 
 
-# Path penyimpanan data, log unknown, dan hasil ekspor laporan
-DB_PATH = _resolve_path(os.getenv("DB_PATH", "storage/facial_absenta.db"))
+# Path penyimpanan folder CSV database, log unknown, dan hasil ekspor laporan
+DATA_DIR = _resolve_path(os.getenv("DATA_DIR", "storage/data"))
 UNKNOWN_LOG_PATH = _resolve_path(os.getenv("UNKNOWN_LOG_PATH", "logs/unknown_attempts.log"))
 EXPORT_DIR = _resolve_path(os.getenv("EXPORT_DIR", "exports"))
 

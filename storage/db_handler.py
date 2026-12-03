@@ -1,34 +1,69 @@
 """
-Akses database SQLite & log file untuk Facial Absenta.
-Struktur tabel mengikuti ERD.md:
-  - pengguna  (id_pengguna PK, nim_nip, nama, role, username, password, tanggal_daftar)
-  - biometrik (id_biometrik PK, id_pengguna FK UNIQUE, vector_embedding)
-  - absensi   (id_absensi PK, id_pengguna FK, tanggal_hadir, waktu_hadir, timestamp_hadir, status)
+Akses data berbasis file CSV menggunakan library pandas + log file untuk Facial Absenta.
+Setiap entitas di ERD.md disimpan sebagai satu file CSV di dalam folder DATA_DIR:
+  - pengguna.csv  (id_pengguna, nim_nip, nama, role, username, password, tanggal_daftar)
+  - biometrik.csv (id_biometrik, id_pengguna, vector_embedding)
+  - absensi.csv   (id_absensi, id_pengguna, tanggal_hadir, waktu_hadir, timestamp_hadir, status)
 """
 
 import hashlib
 import hmac
 import json
 import os
-import sqlite3
 from datetime import datetime
 from pathlib import Path
+
+import pandas as pd
 
 from config import settings
 
 
+KOLOM_PENGGUNA = [
+    "id_pengguna",
+    "nim_nip",
+    "nama",
+    "role",
+    "username",
+    "password",
+    "tanggal_daftar",
+]
+KOLOM_BIOMETRIK = ["id_biometrik", "id_pengguna", "vector_embedding"]
+KOLOM_ABSENSI = [
+    "id_absensi",
+    "id_pengguna",
+    "tanggal_hadir",
+    "waktu_hadir",
+    "timestamp_hadir",
+    "status",
+]
+
+
 # ============================================================
-# KONEKSI & INISIALISASI DATABASE
+# HELPER FILE CSV (PANDAS) & PASSWORD HASH
 # ============================================================
 
-def _get_koneksi():
-    """Membuka koneksi SQLite dengan foreign key aktif."""
-    db_path = Path(settings.DB_PATH)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), timeout=10)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+def _path_tabel(nama_file):
+    """Mengembalikan Path lengkap menuju file CSV di folder DATA_DIR."""
+    return Path(settings.DATA_DIR) / nama_file
+
+
+def _baca_csv(nama_file, kolom):
+    """Membaca file CSV ke DataFrame pandas sebagai string agar angka/nol depan aman."""
+    path = _path_tabel(nama_file)
+    if not path.exists():
+        return pd.DataFrame(columns=kolom)
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    for k in kolom:
+        if k not in df.columns:
+            df[k] = ""
+    return df[kolom]
+
+
+def _simpan_csv(df, nama_file, kolom):
+    """Menyimpan DataFrame pandas ke file CSV."""
+    path = _path_tabel(nama_file)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df[kolom].to_csv(path, index=False, encoding="utf-8")
 
 
 def hash_password(password):
@@ -53,78 +88,59 @@ def verifikasi_password(password, stored_hash):
 
 def init_db():
     """
-    Membuat tabel pengguna, biometrik, dan absensi sesuai ERD
+    Menyiapkan file pengguna.csv, biometrik.csv, dan absensi.csv sesuai ERD
     serta membuat akun Administrator default jika belum ada.
     """
-    with _get_koneksi() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS pengguna (
-                id_pengguna    TEXT PRIMARY KEY,
-                nim_nip        TEXT UNIQUE NOT NULL,
-                nama           TEXT NOT NULL,
-                role           TEXT NOT NULL,
-                username       TEXT UNIQUE,
-                password       TEXT,
-                tanggal_daftar TEXT NOT NULL
-            )
-        """)
+    Path(settings.DATA_DIR).mkdir(parents=True, exist_ok=True)
 
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS biometrik (
-                id_biometrik     INTEGER PRIMARY KEY AUTOINCREMENT,
-                id_pengguna      TEXT UNIQUE NOT NULL,
-                vector_embedding TEXT NOT NULL,
-                FOREIGN KEY (id_pengguna) REFERENCES pengguna(id_pengguna) ON DELETE CASCADE
-            )
-        """)
+    # Buat file CSV kosong jika belum ada
+    if not _path_tabel("pengguna.csv").exists():
+        _simpan_csv(pd.DataFrame(columns=KOLOM_PENGGUNA), "pengguna.csv", KOLOM_PENGGUNA)
+    if not _path_tabel("biometrik.csv").exists():
+        _simpan_csv(pd.DataFrame(columns=KOLOM_BIOMETRIK), "biometrik.csv", KOLOM_BIOMETRIK)
+    if not _path_tabel("absensi.csv").exists():
+        _simpan_csv(pd.DataFrame(columns=KOLOM_ABSENSI), "absensi.csv", KOLOM_ABSENSI)
 
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS absensi (
-                id_absensi      INTEGER PRIMARY KEY AUTOINCREMENT,
-                id_pengguna     TEXT NOT NULL,
-                tanggal_hadir   TEXT NOT NULL,
-                waktu_hadir     TEXT NOT NULL,
-                timestamp_hadir TEXT NOT NULL,
-                status          TEXT NOT NULL DEFAULT 'Hadir',
-                FOREIGN KEY (id_pengguna) REFERENCES pengguna(id_pengguna) ON DELETE CASCADE
-            )
-        """)
+    # Seed akun Administrator default jika belum ada admin
+    df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
+    admin_ada = not df_pengguna[df_pengguna["role"] == "Administrator"].empty
 
-        # Seed akun Administrator default dari config/.env jika belum ada admin
-        admin_ada = conn.execute(
-            "SELECT 1 FROM pengguna WHERE role = 'Administrator' LIMIT 1"
-        ).fetchone()
-
-        if not admin_ada:
-            sekarang = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            conn.execute(
-                """
-                INSERT INTO pengguna (id_pengguna, nim_nip, nama, role, username, password, tanggal_daftar)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    "ADM001",
-                    "ADMIN001",
-                    "Administrator",
-                    "Administrator",
-                    settings.ADMIN_USERNAME,
-                    hash_password(settings.ADMIN_PASSWORD),
-                    sekarang,
-                ),
-            )
+    if not admin_ada:
+        sekarang = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        admin_baru = pd.DataFrame(
+            [
+                {
+                    "id_pengguna": "ADM001",
+                    "nim_nip": "ADMIN001",
+                    "nama": "Administrator",
+                    "role": "Administrator",
+                    "username": settings.ADMIN_USERNAME,
+                    "password": hash_password(settings.ADMIN_PASSWORD),
+                    "tanggal_daftar": sekarang,
+                }
+            ]
+        )
+        df_pengguna = pd.concat([df_pengguna, admin_baru], ignore_index=True)
+        _simpan_csv(df_pengguna, "pengguna.csv", KOLOM_PENGGUNA)
 
 
-def _generate_id_pengguna(conn):
+def _generate_id_pengguna(df_pengguna):
     """Menghasilkan ID unik berformat USR001, USR002, dst."""
-    rows = conn.execute(
-        "SELECT id_pengguna FROM pengguna WHERE id_pengguna LIKE 'USR%'"
-    ).fetchall()
     max_num = 0
-    for row in rows:
-        angka_str = row["id_pengguna"][3:]
-        if angka_str.isdigit():
-            max_num = max(max_num, int(angka_str))
+    for uid in df_pengguna["id_pengguna"]:
+        if isinstance(uid, str) and uid.startswith("USR"):
+            angka_str = uid[3:]
+            if angka_str.isdigit():
+                max_num = max(max_num, int(angka_str))
     return f"USR{max_num + 1:03d}"
+
+
+def _next_int_id(df, kolom_id):
+    """Menghasilkan angka integer berikutnya (auto-increment) untuk kolom ID CSV."""
+    if df.empty:
+        return 1
+    angka = pd.to_numeric(df[kolom_id], errors="coerce").dropna()
+    return int(angka.max()) + 1 if not angka.empty else 1
 
 
 # ============================================================
@@ -133,132 +149,162 @@ def _generate_id_pengguna(conn):
 
 def get_admin_by_username(username):
     """Mengambil data akun Administrator berdasarkan username."""
-    with _get_koneksi() as conn:
-        row = conn.execute(
-            "SELECT * FROM pengguna WHERE username = ? AND role = 'Administrator'",
-            (username,),
-        ).fetchone()
-        return dict(row) if row else None
+    df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
+    cocok = df_pengguna[
+        (df_pengguna["username"] == username)
+        & (df_pengguna["role"] == "Administrator")
+    ]
+    if cocok.empty:
+        return None
+    return cocok.iloc[0].to_dict()
 
 
 def get_semua_pengguna():
     """Mengembalikan dictionary seluruh pengguna non-admin beserta status biometriknya."""
-    with _get_koneksi() as conn:
-        rows = conn.execute("""
-            SELECT p.id_pengguna, p.nim_nip, p.nama, p.role, p.tanggal_daftar,
-                   CASE WHEN b.id_biometrik IS NOT NULL THEN 1 ELSE 0 END AS wajah_terdaftar
-            FROM pengguna p
-            LEFT JOIN biometrik b ON p.id_pengguna = b.id_pengguna
-            WHERE p.role != 'Administrator'
-            ORDER BY p.id_pengguna
-        """).fetchall()
+    df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
+    df_non_admin = df_pengguna[df_pengguna["role"] != "Administrator"].copy()
+    if df_non_admin.empty:
+        return {}
+
+    df_biometrik = _baca_csv("biometrik.csv", KOLOM_BIOMETRIK)
+    id_berwajah = set(df_biometrik["id_pengguna"].tolist())
+    df_non_admin = df_non_admin.sort_values("id_pengguna")
 
     hasil = {}
-    for r in rows:
-        hasil[r["id_pengguna"]] = {
-            "nama": r["nama"],
-            "nim_nip": r["nim_nip"],
-            "role": r["role"],
-            "tanggal_daftar": r["tanggal_daftar"],
-            "wajah_terdaftar": bool(r["wajah_terdaftar"]),
+    for _, row in df_non_admin.iterrows():
+        uid = row["id_pengguna"]
+        hasil[uid] = {
+            "nama": row["nama"],
+            "nim_nip": row["nim_nip"],
+            "role": row["role"],
+            "tanggal_daftar": row["tanggal_daftar"],
+            "wajah_terdaftar": uid in id_berwajah,
         }
     return hasil
 
 
 def get_pengguna(uid):
     """Mengembalikan data satu pengguna berdasarkan id_pengguna atau None."""
-    with _get_koneksi() as conn:
-        row = conn.execute(
-            """
-            SELECT p.id_pengguna, p.nim_nip, p.nama, p.role, p.tanggal_daftar,
-                   CASE WHEN b.id_biometrik IS NOT NULL THEN 1 ELSE 0 END AS wajah_terdaftar
-            FROM pengguna p
-            LEFT JOIN biometrik b ON p.id_pengguna = b.id_pengguna
-            WHERE p.id_pengguna = ?
-            """,
-            (uid,),
-        ).fetchone()
-
-    if not row:
+    df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
+    cocok = df_pengguna[df_pengguna["id_pengguna"] == uid]
+    if cocok.empty:
         return None
+
+    row = cocok.iloc[0]
+    df_biometrik = _baca_csv("biometrik.csv", KOLOM_BIOMETRIK)
+    wajah_ada = not df_biometrik[df_biometrik["id_pengguna"] == uid].empty
+
     return {
         "id_pengguna": row["id_pengguna"],
         "nama": row["nama"],
         "nim_nip": row["nim_nip"],
         "role": row["role"],
         "tanggal_daftar": row["tanggal_daftar"],
-        "wajah_terdaftar": bool(row["wajah_terdaftar"]),
+        "wajah_terdaftar": wajah_ada,
     }
 
 
 def get_pengguna_by_nim(nim_nip):
     """Mencari pengguna berdasarkan NIM/NIP (untuk validasi duplikasi)."""
-    with _get_koneksi() as conn:
-        row = conn.execute(
-            "SELECT id_pengguna, nim_nip, nama, role FROM pengguna WHERE nim_nip = ?",
-            (nim_nip,),
-        ).fetchone()
-        return dict(row) if row else None
+    df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
+    cocok = df_pengguna[df_pengguna["nim_nip"] == nim_nip]
+    if cocok.empty:
+        return None
+    row = cocok.iloc[0]
+    return {
+        "id_pengguna": row["id_pengguna"],
+        "nim_nip": row["nim_nip"],
+        "nama": row["nama"],
+        "role": row["role"],
+    }
 
 
 def tambah_pengguna(nama, nim_nip, role, embedding):
     """
-    Menyimpan pengguna baru ke tabel pengguna dan embedding wajahnya ke tabel biometrik
-    dalam satu transaksi (relasi One-to-One).
+    Menyimpan pengguna baru ke pengguna.csv dan embedding wajahnya ke biometrik.csv
+    (relasi One-to-One).
     Return: id_pengguna baru (mis. 'USR001').
     """
     sekarang = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     embedding_json = json.dumps(embedding)
 
-    with _get_koneksi() as conn:
-        id_baru = _generate_id_pengguna(conn)
-        conn.execute(
-            """
-            INSERT INTO pengguna (id_pengguna, nim_nip, nama, role, tanggal_daftar)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (id_baru, nim_nip, nama, role, sekarang),
-        )
-        conn.execute(
-            """
-            INSERT INTO biometrik (id_pengguna, vector_embedding)
-            VALUES (?, ?)
-            """,
-            (id_baru, embedding_json),
-        )
+    df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
+    df_biometrik = _baca_csv("biometrik.csv", KOLOM_BIOMETRIK)
+
+    id_baru = _generate_id_pengguna(df_pengguna)
+    baris_pengguna = pd.DataFrame(
+        [
+            {
+                "id_pengguna": id_baru,
+                "nim_nip": nim_nip,
+                "nama": nama,
+                "role": role,
+                "username": "",
+                "password": "",
+                "tanggal_daftar": sekarang,
+            }
+        ]
+    )
+    df_pengguna = pd.concat([df_pengguna, baris_pengguna], ignore_index=True)
+
+    id_bio_baru = _next_int_id(df_biometrik, "id_biometrik")
+    baris_bio = pd.DataFrame(
+        [
+            {
+                "id_biometrik": str(id_bio_baru),
+                "id_pengguna": id_baru,
+                "vector_embedding": embedding_json,
+            }
+        ]
+    )
+    df_biometrik = pd.concat([df_biometrik, baris_bio], ignore_index=True)
+
+    _simpan_csv(df_pengguna, "pengguna.csv", KOLOM_PENGGUNA)
+    _simpan_csv(df_biometrik, "biometrik.csv", KOLOM_BIOMETRIK)
     return id_baru
 
 
 def update_pengguna(uid, **fields):
-    """Memperbarui field tertentu (nama, nim_nip, role) pada pengguna."""
+    """Memperbarui field tertentu (nama, nim_nip, role) pada pengguna.csv."""
     allowed = {"nama", "nim_nip", "role"}
     updates = {k: v for k, v in fields.items() if k in allowed and v}
 
-    with _get_koneksi() as conn:
-        ada = conn.execute(
-            "SELECT 1 FROM pengguna WHERE id_pengguna = ? AND role != 'Administrator'",
-            (uid,),
-        ).fetchone()
-        if not ada:
-            return False
+    df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
+    mask = (df_pengguna["id_pengguna"] == uid) & (df_pengguna["role"] != "Administrator")
+    if not mask.any():
+        return False
 
-        if not updates:
-            return True
-
-        set_clause = ", ".join(f"{col} = ?" for col in updates)
-        values = list(updates.values()) + [uid]
-        conn.execute(f"UPDATE pengguna SET {set_clause} WHERE id_pengguna = ?", values)
+    if not updates:
         return True
+
+    for col, val in updates.items():
+        df_pengguna.loc[mask, col] = val
+
+    _simpan_csv(df_pengguna, "pengguna.csv", KOLOM_PENGGUNA)
+    return True
 
 
 def hapus_pengguna(uid):
-    """Menghapus pengguna beserta data biometrik & absensinya (ON DELETE CASCADE)."""
-    with _get_koneksi() as conn:
-        cur = conn.execute(
-            "DELETE FROM pengguna WHERE id_pengguna = ? AND role != 'Administrator'",
-            (uid,),
-        )
-        return cur.rowcount > 0
+    """Menghapus pengguna beserta data biometrik & absensinya (cascade)."""
+    df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
+    mask_target = (df_pengguna["id_pengguna"] == uid) & (
+        df_pengguna["role"] != "Administrator"
+    )
+    if not mask_target.any():
+        return False
+
+    df_pengguna = df_pengguna[~mask_target]
+    _simpan_csv(df_pengguna, "pengguna.csv", KOLOM_PENGGUNA)
+
+    df_biometrik = _baca_csv("biometrik.csv", KOLOM_BIOMETRIK)
+    df_biometrik = df_biometrik[df_biometrik["id_pengguna"] != uid]
+    _simpan_csv(df_biometrik, "biometrik.csv", KOLOM_BIOMETRIK)
+
+    df_absensi = _baca_csv("absensi.csv", KOLOM_ABSENSI)
+    df_absensi = df_absensi[df_absensi["id_pengguna"] != uid]
+    _simpan_csv(df_absensi, "absensi.csv", KOLOM_ABSENSI)
+
+    return True
 
 
 # ============================================================
@@ -267,21 +313,26 @@ def hapus_pengguna(uid):
 
 def get_semua_biometrik():
     """
-    Mengembalikan daftar seluruh embedding terdaftar.
+    Mengembalikan daftar seluruh embedding terdaftar hasil penggabungan (merge)
+    biometrik.csv dan pengguna.csv.
     Return: list of tuple (id_pengguna, nama, vector_embedding_list)
     """
-    with _get_koneksi() as conn:
-        rows = conn.execute("""
-            SELECT b.id_pengguna, p.nama, b.vector_embedding
-            FROM biometrik b
-            JOIN pengguna p ON b.id_pengguna = p.id_pengguna
-            ORDER BY b.id_pengguna
-        """).fetchall()
+    df_biometrik = _baca_csv("biometrik.csv", KOLOM_BIOMETRIK)
+    df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
+    if df_biometrik.empty or df_pengguna.empty:
+        return []
+
+    df_gabung = pd.merge(
+        df_biometrik,
+        df_pengguna[["id_pengguna", "nama"]],
+        on="id_pengguna",
+        how="inner",
+    ).sort_values("id_pengguna")
 
     hasil = []
-    for r in rows:
-        vektor = json.loads(r["vector_embedding"])
-        hasil.append((r["id_pengguna"], r["nama"], vektor))
+    for _, row in df_gabung.iterrows():
+        vektor = json.loads(row["vector_embedding"])
+        hasil.append((row["id_pengguna"], row["nama"], vektor))
     return hasil
 
 
@@ -291,74 +342,106 @@ def get_semua_biometrik():
 
 def get_riwayat_absensi(tanggal_mulai=None, tanggal_akhir=None, id_atau_nim=None):
     """
-    Mengambil riwayat absensi (JOIN pengguna) dengan filter opsional:
+    Mengambil riwayat absensi (merge absensi.csv + pengguna.csv) dengan filter opsional:
     rentang tanggal_hadir dan/atau id_pengguna / nim_nip.
     """
-    query = """
-        SELECT a.id_absensi, a.id_pengguna, p.nim_nip, p.nama, p.role,
-               a.tanggal_hadir, a.waktu_hadir, a.timestamp_hadir, a.status
-        FROM absensi a
-        JOIN pengguna p ON a.id_pengguna = p.id_pengguna
-        WHERE 1=1
-    """
-    params = []
+    df_absensi = _baca_csv("absensi.csv", KOLOM_ABSENSI)
+    df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
+    if df_absensi.empty or df_pengguna.empty:
+        return []
+
+    df_gabung = pd.merge(
+        df_absensi,
+        df_pengguna[["id_pengguna", "nim_nip", "nama", "role"]],
+        on="id_pengguna",
+        how="inner",
+    )
 
     if tanggal_mulai:
-        query += " AND a.tanggal_hadir >= ?"
-        params.append(tanggal_mulai)
+        df_gabung = df_gabung[df_gabung["tanggal_hadir"] >= tanggal_mulai]
     if tanggal_akhir:
-        query += " AND a.tanggal_hadir <= ?"
-        params.append(tanggal_akhir)
+        df_gabung = df_gabung[df_gabung["tanggal_hadir"] <= tanggal_akhir]
     if id_atau_nim:
-        query += " AND (a.id_pengguna = ? OR p.nim_nip = ?)"
-        params.extend([id_atau_nim, id_atau_nim])
+        df_gabung = df_gabung[
+            (df_gabung["id_pengguna"] == id_atau_nim)
+            | (df_gabung["nim_nip"] == id_atau_nim)
+        ]
 
-    query += " ORDER BY a.timestamp_hadir DESC, a.id_absensi DESC"
+    if df_gabung.empty:
+        return []
 
-    with _get_koneksi() as conn:
-        rows = conn.execute(query, params).fetchall()
-        return [dict(r) for r in rows]
+    df_gabung = df_gabung.copy()
+    df_gabung["_id_num"] = pd.to_numeric(df_gabung["id_absensi"], errors="coerce").fillna(0)
+    df_gabung = df_gabung.sort_values(
+        by=["timestamp_hadir", "_id_num"], ascending=[False, False]
+    )
+
+    hasil = []
+    for _, row in df_gabung.iterrows():
+        hasil.append(
+            {
+                "id_absensi": int(row["_id_num"]),
+                "id_pengguna": row["id_pengguna"],
+                "nim_nip": row["nim_nip"],
+                "nama": row["nama"],
+                "role": row["role"],
+                "tanggal_hadir": row["tanggal_hadir"],
+                "waktu_hadir": row["waktu_hadir"],
+                "timestamp_hadir": row["timestamp_hadir"],
+                "status": row["status"],
+            }
+        )
+    return hasil
 
 
 def get_absensi_terakhir(id_pengguna):
-    """Mengambil catatan absensi terakhir seorang pengguna (untuk cek anti-duplikasi)."""
-    with _get_koneksi() as conn:
-        row = conn.execute(
-            """
-            SELECT timestamp_hadir
-            FROM absensi
-            WHERE id_pengguna = ?
-            ORDER BY timestamp_hadir DESC, id_absensi DESC
-            LIMIT 1
-            """,
-            (id_pengguna,),
-        ).fetchone()
-        return row["timestamp_hadir"] if row else None
+    """Mengambil timestamp absensi terakhir seorang pengguna (untuk cek anti-duplikasi)."""
+    df_absensi = _baca_csv("absensi.csv", KOLOM_ABSENSI)
+    cocok = df_absensi[df_absensi["id_pengguna"] == id_pengguna]
+    if cocok.empty:
+        return None
+
+    cocok = cocok.copy()
+    cocok["_id_num"] = pd.to_numeric(cocok["id_absensi"], errors="coerce").fillna(0)
+    terakhir = cocok.sort_values(
+        by=["timestamp_hadir", "_id_num"], ascending=[False, False]
+    ).iloc[0]
+    return terakhir["timestamp_hadir"]
 
 
 def tambah_absensi(id_pengguna, timestamp_dt=None, status="Hadir"):
-    """Menyimpan record absensi baru ke tabel absensi."""
+    """Menyimpan record absensi baru ke file absensi.csv."""
     dt = timestamp_dt or datetime.now()
     tanggal_str = dt.strftime("%Y-%m-%d")
     waktu_str = dt.strftime("%H:%M:%S")
     timestamp_str = dt.strftime("%Y-%m-%d %H:%M:%S")
 
-    with _get_koneksi() as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO absensi (id_pengguna, tanggal_hadir, waktu_hadir, timestamp_hadir, status)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (id_pengguna, tanggal_str, waktu_str, timestamp_str, status),
-        )
-        return {
-            "id_absensi": cur.lastrowid,
-            "id_pengguna": id_pengguna,
-            "tanggal_hadir": tanggal_str,
-            "waktu_hadir": waktu_str,
-            "timestamp_hadir": timestamp_str,
-            "status": status,
-        }
+    df_absensi = _baca_csv("absensi.csv", KOLOM_ABSENSI)
+    id_baru = _next_int_id(df_absensi, "id_absensi")
+
+    baris_baru = pd.DataFrame(
+        [
+            {
+                "id_absensi": str(id_baru),
+                "id_pengguna": id_pengguna,
+                "tanggal_hadir": tanggal_str,
+                "waktu_hadir": waktu_str,
+                "timestamp_hadir": timestamp_str,
+                "status": status,
+            }
+        ]
+    )
+    df_absensi = pd.concat([df_absensi, baris_baru], ignore_index=True)
+    _simpan_csv(df_absensi, "absensi.csv", KOLOM_ABSENSI)
+
+    return {
+        "id_absensi": id_baru,
+        "id_pengguna": id_pengguna,
+        "tanggal_hadir": tanggal_str,
+        "waktu_hadir": waktu_str,
+        "timestamp_hadir": timestamp_str,
+        "status": status,
+    }
 
 
 def catat_log_unknown(waktu_str, keterangan="Wajah tidak dikenal terdeteksi"):

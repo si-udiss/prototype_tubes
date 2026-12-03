@@ -2,12 +2,13 @@
 Logika filter rekap absensi & ekspor laporan nyata ke format CSV, Excel (.xlsx), dan JSON.
 """
 
-import csv
 import json
 import zipfile
 from datetime import datetime
 from pathlib import Path
 from xml.sax.saxutils import escape
+
+import pandas as pd
 
 from config import settings
 from storage.db_handler import get_riwayat_absensi
@@ -57,12 +58,10 @@ def _siapkan_path_ekspor(ekstensi, label="rekap"):
 
 
 def ekspor_csv(data, label="rekap"):
-    """Menulis data rekap absensi ke file CSV (.csv). Return: path file hasil ekspor."""
+    """Menulis data rekap absensi ke file CSV (.csv) dengan pandas. Return: path file hasil ekspor."""
     path_file = _siapkan_path_ekspor("csv", label)
-    with open(path_file, "w", newline="", encoding="utf-8-sig") as f:
-        writer = csv.DictWriter(f, fieldnames=KOLOM_LAPORAN, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(data)
+    df = pd.DataFrame(data).reindex(columns=KOLOM_LAPORAN)
+    df.to_csv(path_file, index=False, encoding="utf-8-sig")
     return str(path_file)
 
 
