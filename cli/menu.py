@@ -41,29 +41,27 @@ def menu_login_admin():
     tekan_enter()
     return False
 
-
 # ============================================================
 # MENU 1: CATAT KEHADIRAN
 # ============================================================
 
-def menu_catat_kehadiran(sim_mode=False):
-    """UI untuk proses pencatatan kehadiran real-time / simulasi."""
-    label_mode = "Simulasi" if sim_mode else "Kamera Real-Time"
-    header(f"CATAT KEHADIRAN ({label_mode})")
+def menu_catat_kehadiran():
+    """UI untuk proses pencatatan kehadiran real-time."""
+    header("CATAT KEHADIRAN (Kamera Real-Time)")
 
     info(
         f"  Konfigurasi aktif: Kamera={config['camera_index']}, "
         f"Threshold={config['threshold']}, Delay={config['anti_duplicate_delay_menit']} menit\n"
     )
 
-    status, detail = proses_kehadiran(sim_mode=sim_mode)
+    status, detail = proses_kehadiran()
 
     if status == "batal":
         peringatan(f"\n  [i] {detail}")
 
     elif status == "error_kamera":
         gagal(f"\n  [✗] {detail}")
-        peringatan("  [i] Tips: Periksa koneksi kamera atau jalankan dengan flag '--sim'.")
+        peringatan("  [i] Tips: Periksa koneksi kamera atau ubah Indeks Kamera di Konfigurasi Sistem.")
 
     elif status == "unknown":
         peringatan("\n  [!] Wajah tidak dikenali (Unknown).")
@@ -88,12 +86,11 @@ def menu_catat_kehadiran(sim_mode=False):
 
     tekan_enter()
 
-
 # ============================================================
 # MENU 2: KELOLA DATA PENGGUNA
 # ============================================================
 
-def menu_kelola_pengguna(sim_mode=False):
+def menu_kelola_pengguna():
     """Sub-menu manajemen data pengguna."""
     while True:
         header("KELOLA DATA PENGGUNA")
@@ -106,7 +103,7 @@ def menu_kelola_pengguna(sim_mode=False):
         pilihan = input("\n  Masukkan pilihan: ").strip()
 
         if pilihan == "1":
-            _ui_daftar_pengguna(sim_mode=sim_mode)
+            _ui_daftar_pengguna()
         elif pilihan == "2":
             _ui_tampilkan_pengguna()
         elif pilihan == "3":
@@ -120,7 +117,7 @@ def menu_kelola_pengguna(sim_mode=False):
             tekan_enter()
 
 
-def _ui_daftar_pengguna(sim_mode=False):
+def _ui_daftar_pengguna():
     """UI untuk registrasi pengguna baru + perekaman biometrik wajah."""
     header("PENDAFTARAN PENGGUNA BARU")
 
@@ -128,10 +125,10 @@ def _ui_daftar_pengguna(sim_mode=False):
     nama = input("  Nama Lengkap                : ").strip()
     role = input("  Role (Mahasiswa/Dosen/Staf) : ").strip()
 
-    if not sim_mode and nim_nip and nama and role:
+    if nim_nip and nama and role and role.lower() != "administrator":
         info("\n  Membuka kamera untuk merekam wajah...")
 
-    berhasil, hasil = daftar_pengguna_baru(nim_nip, nama, role, sim_mode=sim_mode)
+    berhasil, hasil = daftar_pengguna_baru(nim_nip, nama, role)
 
     if not berhasil:
         gagal(f"\n  [✗] {hasil}")
@@ -139,16 +136,17 @@ def _ui_daftar_pengguna(sim_mode=False):
         pengguna = lihat_pengguna(hasil)
         sukses("\n  [✓] Pengguna berhasil didaftarkan!")
         print(f"      ID      : {hasil}")
-        print(f"      Nama    : {pengguna['nama']}")
-        print(f"      NIM/NIP : {pengguna['nim_nip']}")
-        print(f"      Role    : {pengguna['role']}")
+        if pengguna:
+            print(f"      Nama    : {pengguna['nama']}")
+            print(f"      NIM/NIP : {pengguna['nim_nip']}")
+            print(f"      Role    : {pengguna['role']}")
         print("      Wajah   : Vektor biometrik tersimpan")
 
     tekan_enter()
 
 
 def _ui_tampilkan_pengguna():
-    """UI untuk menampilkan seluruh data pengguna terdaftar."""
+    """UI untuk menampilkan seluruh atau mencari satu data pengguna terdaftar."""
     header("DATA PENGGUNA TERDAFTAR")
 
     semua = lihat_semua_pengguna()
@@ -157,9 +155,23 @@ def _ui_tampilkan_pengguna():
         tekan_enter()
         return
 
-    print(f"  {'ID':<8} {'NIM/NIP':<14} {'Nama':<20} {'Role':<12} {'Wajah'}")
+    kata_kunci = input(
+        "  Cari ID Pengguna / NIM-NIP (kosongkan untuk tampilkan semua): "
+    ).strip()
+
+    if kata_kunci:
+        pengguna = lihat_pengguna(kata_kunci)
+        if pengguna is None:
+            gagal(f"\n  [✗] Pengguna dengan ID atau NIM/NIP '{kata_kunci}' tidak ditemukan.")
+            tekan_enter()
+            return
+        daftar_tampil = {pengguna["id_pengguna"]: pengguna}
+    else:
+        daftar_tampil = semua
+
+    print(f"\n  {'ID':<8} {'NIM/NIP':<14} {'Nama':<20} {'Role':<12} {'Wajah'}")
     garis("-", 64)
-    for uid, data in semua.items():
+    for uid, data in daftar_tampil.items():
         status_wajah = "✓" if data["wajah_terdaftar"] else "✗"
         print(
             f"  {uid:<8} {data['nim_nip']:<14} {data['nama']:<20} "
@@ -170,18 +182,20 @@ def _ui_tampilkan_pengguna():
 
 
 def _ui_edit_pengguna():
-    """UI untuk mengedit data pengguna."""
+    """UI untuk mengedit data pengguna berdasarkan ID atau NIM/NIP."""
     header("EDIT DATA PENGGUNA")
 
-    uid = input("  Masukkan ID Pengguna: ").strip()
-    pengguna = lihat_pengguna(uid)
+    kunci = input("  Masukkan ID Pengguna / NIM-NIP: ").strip()
+    pengguna = lihat_pengguna(kunci)
 
     if pengguna is None:
-        gagal(f"\n  [✗] ID '{uid}' tidak ditemukan.")
+        gagal(f"\n  [✗] Pengguna dengan ID atau NIM/NIP '{kunci}' tidak ditemukan.")
         tekan_enter()
         return
 
+    uid = pengguna["id_pengguna"]
     print("\n  Data saat ini:")
+    print(f"    ID      : {uid}")
     print(f"    Nama    : {pengguna['nama']}")
     print(f"    NIM/NIP : {pengguna['nim_nip']}")
     print(f"    Role    : {pengguna['role']}")
@@ -200,18 +214,20 @@ def _ui_edit_pengguna():
 
 
 def _ui_hapus_pengguna():
-    """UI untuk menghapus data pengguna."""
+    """UI untuk menghapus data pengguna berdasarkan ID atau NIM/NIP."""
     header("HAPUS DATA PENGGUNA")
 
-    uid = input("  Masukkan ID Pengguna: ").strip()
-    pengguna = lihat_pengguna(uid)
+    kunci = input("  Masukkan ID Pengguna / NIM-NIP: ").strip()
+    pengguna = lihat_pengguna(kunci)
 
     if pengguna is None:
-        gagal(f"\n  [✗] ID '{uid}' tidak ditemukan.")
+        gagal(f"\n  [✗] Pengguna dengan ID atau NIM/NIP '{kunci}' tidak ditemukan.")
         tekan_enter()
         return
 
+    uid = pengguna["id_pengguna"]
     print("\n  Data yang akan dihapus:")
+    print(f"    ID      : {uid}")
     print(f"    Nama    : {pengguna['nama']}")
     print(f"    NIM/NIP : {pengguna['nim_nip']}")
     print(f"    Role    : {pengguna['role']}")
@@ -220,12 +236,11 @@ def _ui_hapus_pengguna():
 
     if konfirmasi == "y":
         hapus_data_pengguna(uid)
-        sukses(f"\n  [✓] Pengguna '{uid}' dan data biometriknya berhasil dihapus.")
+        sukses(f"\n  [✓] Pengguna '{uid}' ({pengguna['nim_nip']}) dan data biometriknya berhasil dihapus.")
     else:
         info("\n  [i] Penghapusan dibatalkan.")
 
     tekan_enter()
-
 
 # ============================================================
 # MENU 3: REKAP ABSENSI DAN PELAPORAN
@@ -307,7 +322,6 @@ def menu_rekap_absensi():
 
     tekan_enter()
 
-
 # ============================================================
 # MENU 4: KONFIGURASI SISTEM
 # ============================================================
@@ -368,18 +382,16 @@ def menu_konfigurasi_sistem():
 
         tekan_enter()
 
-
 # ============================================================
 # MENU UTAMA
 # ============================================================
 
-def menu_utama(sim_mode=False):
+def menu_utama():
     """Loop utama aplikasi."""
     while True:
         try:
             header("FACIAL ABSENTA - Sistem Absensi Face Recognition")
-            mode_teks = "Simulasi (--sim)" if sim_mode else "Kamera Real-Time"
-            info(f"  Mode Aktif: {mode_teks}\n")
+            print()
             print("  1. Catat Kehadiran")
             print("  2. Kelola Data Pengguna")
             print("  3. Rekap Absensi dan Pelaporan")
@@ -389,12 +401,12 @@ def menu_utama(sim_mode=False):
             pilihan = input("\n  Masukkan pilihan menu: ").strip()
 
             if pilihan == "1":
-                menu_catat_kehadiran(sim_mode=sim_mode)
+                menu_catat_kehadiran()
 
             elif pilihan in ("2", "3", "4"):
                 if menu_login_admin():
                     if pilihan == "2":
-                        menu_kelola_pengguna(sim_mode=sim_mode)
+                        menu_kelola_pengguna()
                     elif pilihan == "3":
                         menu_rekap_absensi()
                     elif pilihan == "4":

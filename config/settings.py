@@ -15,8 +15,9 @@ ENV_PATH = BASE_DIR / ".env"
 load_dotenv(dotenv_path=ENV_PATH)
 
 # Kredensial admin default (digunakan untuk inisialisasi akun admin di DB)
-ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
+ADMIN_USERNAME = os.getenv("ADMIN_USERNAME") or "admin"
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD") or "admin123"
+
 
 def _resolve_path(raw_path):
     """Mengubah path relatif menjadi path absolut terhadap root project."""
@@ -25,23 +26,29 @@ def _resolve_path(raw_path):
 
 
 # Path penyimpanan folder CSV database, log unknown, dan hasil ekspor laporan
-DATA_DIR = _resolve_path(os.getenv("DATA_DIR", "storage/data"))
-UNKNOWN_LOG_PATH = _resolve_path(os.getenv("UNKNOWN_LOG_PATH", "logs/unknown_attempts.log"))
-EXPORT_DIR = _resolve_path(os.getenv("EXPORT_DIR", "exports"))
+DATA_DIR = _resolve_path(os.getenv("DATA_DIR") or "storage/data")
+UNKNOWN_LOG_PATH = _resolve_path(os.getenv("UNKNOWN_LOG_PATH") or "logs/unknown_attempts.log")
+EXPORT_DIR = _resolve_path(os.getenv("EXPORT_DIR") or "exports")
 
 
 def _baca_int(nama_env, default):
     """Membaca integer dari environment variable dengan fallback aman."""
+    nilai = os.getenv(nama_env)
+    if nilai is None or nilai.strip() == "":
+        return default
     try:
-        return int(os.getenv(nama_env, default))
+        return int(nilai)
     except (TypeError, ValueError):
         return default
 
 
 def _baca_float(nama_env, default):
     """Membaca float dari environment variable dengan fallback aman."""
+    nilai = os.getenv(nama_env)
+    if nilai is None or nilai.strip() == "":
+        return default
     try:
-        return float(os.getenv(nama_env, default))
+        return float(nilai)
     except (TypeError, ValueError):
         return default
 

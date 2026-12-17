@@ -30,8 +30,8 @@ KOLOM_LAPORAN = [
 def validasi_tanggal(tanggal_str):
     """Memeriksa apakah format tanggal sesuai YYYY-MM-DD."""
     try:
-        datetime.strptime(tanggal_str, "%Y-%m-%d")
-        return True
+        dt = datetime.strptime(tanggal_str, "%Y-%m-%d")
+        return dt.strftime("%Y-%m-%d") == tanggal_str
     except ValueError:
         return False
 

@@ -15,11 +15,11 @@ from storage.db_handler import (
 )
 
 
-def proses_kehadiran(sim_mode=False):
+def proses_kehadiran():
     """
     Alur lengkap pencatatan kehadiran:
     1. Ambil seluruh embedding terdaftar dari database
-    2. Scan wajah (kamera real-time atau mode simulasi)
+    2. Scan wajah melalui kamera secara real-time
     3. Tangani pembatalan / error kamera / wajah unknown
     4. Validasi ID pengguna terdaftar
     5. Cek batas jeda anti-duplikasi (dalam menit)
@@ -29,7 +29,7 @@ def proses_kehadiran(sim_mode=False):
       status: "berhasil", "unknown", "tidak_ditemukan", "duplikat", "batal", "error_kamera"
     """
     daftar_biometrik = get_semua_biometrik()
-    status_scan, nilai = scan_wajah(daftar_biometrik, sim_mode=sim_mode)
+    status_scan, nilai = scan_wajah(daftar_biometrik)
 
     if status_scan == "batal":
         return "batal", nilai or "Pemindaian wajah dibatalkan."

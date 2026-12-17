@@ -225,8 +225,8 @@ __marimo__/
 # Facial Absenta runtime files
 storage/data/
 *.db
-*.sqlite
-*.sqlite3
 logs/
 exports/
 
+# OS metadata
+.DS_Store

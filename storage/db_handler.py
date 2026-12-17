@@ -52,7 +52,10 @@ def _baca_csv(nama_file, kolom):
     path = _path_tabel(nama_file)
     if not path.exists():
         return pd.DataFrame(columns=kolom)
-    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    try:
+        df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    except pd.errors.EmptyDataError:
+        return pd.DataFrame(columns=kolom)
     for k in kolom:
         if k not in df.columns:
             df[k] = ""
@@ -80,8 +83,12 @@ def verifikasi_password(password, stored_hash):
     if not stored_hash or "$" not in stored_hash:
         return False
     salt, expected_digest = stored_hash.split("$", 1)
+    try:
+        salt_bytes = bytes.fromhex(salt)
+    except ValueError:
+        return False
     actual_digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), bytes.fromhex(salt), 100_000
+        "sha256", password.encode("utf-8"), salt_bytes, 100_000
     ).hex()
     return hmac.compare_digest(actual_digest, expected_digest)
 
@@ -183,6 +190,20 @@ def get_semua_pengguna():
     return hasil
 
 
+def _format_pengguna_row(row, df_biometrik):
+    """Membentuk dictionary data pengguna beserta status biometriknya."""
+    uid = row["id_pengguna"]
+    wajah_ada = not df_biometrik[df_biometrik["id_pengguna"] == uid].empty
+    return {
+        "id_pengguna": uid,
+        "nama": row["nama"],
+        "nim_nip": row["nim_nip"],
+        "role": row["role"],
+        "tanggal_daftar": row["tanggal_daftar"],
+        "wajah_terdaftar": wajah_ada,
+    }
+
+
 def get_pengguna(uid):
     """Mengembalikan data satu pengguna berdasarkan id_pengguna atau None."""
     df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
@@ -190,18 +211,25 @@ def get_pengguna(uid):
     if cocok.empty:
         return None
 
-    row = cocok.iloc[0]
     df_biometrik = _baca_csv("biometrik.csv", KOLOM_BIOMETRIK)
-    wajah_ada = not df_biometrik[df_biometrik["id_pengguna"] == uid].empty
+    return _format_pengguna_row(cocok.iloc[0], df_biometrik)
 
-    return {
-        "id_pengguna": row["id_pengguna"],
-        "nama": row["nama"],
-        "nim_nip": row["nim_nip"],
-        "role": row["role"],
-        "tanggal_daftar": row["tanggal_daftar"],
-        "wajah_terdaftar": wajah_ada,
-    }
+
+def get_pengguna_by_id_atau_nim(id_atau_nim):
+    """Mengembalikan data satu pengguna berdasarkan id_pengguna atau nim_nip."""
+    kunci = (id_atau_nim or "").strip()
+    if not kunci:
+        return None
+
+    df_pengguna = _baca_csv("pengguna.csv", KOLOM_PENGGUNA)
+    cocok = df_pengguna[df_pengguna["id_pengguna"] == kunci]
+    if cocok.empty:
+        cocok = df_pengguna[df_pengguna["nim_nip"] == kunci]
+    if cocok.empty:
+        return None
+
+    df_biometrik = _baca_csv("biometrik.csv", KOLOM_BIOMETRIK)
+    return _format_pengguna_row(cocok.iloc[0], df_biometrik)
 
 
 def get_pengguna_by_nim(nim_nip):
@@ -322,17 +350,25 @@ def get_semua_biometrik():
     if df_biometrik.empty or df_pengguna.empty:
         return []
 
+    df_pengguna_aktif = df_pengguna[df_pengguna["role"] != "Administrator"]
+    if df_pengguna_aktif.empty:
+        return []
+
     df_gabung = pd.merge(
         df_biometrik,
-        df_pengguna[["id_pengguna", "nama"]],
+        df_pengguna_aktif[["id_pengguna", "nama", "nim_nip"]],
         on="id_pengguna",
         how="inner",
     ).sort_values("id_pengguna")
 
     hasil = []
     for _, row in df_gabung.iterrows():
-        vektor = json.loads(row["vector_embedding"])
-        hasil.append((row["id_pengguna"], row["nama"], vektor))
+        try:
+            vektor = json.loads(row["vector_embedding"])
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(vektor, list) and vektor:
+            hasil.append((row["id_pengguna"], row["nama"], row["nim_nip"], vektor))
     return hasil
 
 
